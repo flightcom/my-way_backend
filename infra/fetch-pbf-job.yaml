@@ -1,0 +1,30 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fetch-pbf
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: fetch-pbf
+          image: curlimages/curl:latest
+          command: ["sh", "-c"]
+          args:
+            - >
+              mkdir -p /data &&
+              echo "Downloading PBF from $PBF_URL" &&
+              curl -L $PBF_URL -o /data/region.osm.pbf;
+          env:
+            - name: PBF_URL
+              # value: "https://download.geofabrik.de/europe/france-latest.osm.pbf"
+              value: "https://download.geofabrik.de/europe/france/pays-de-la-loire-latest.osm.pbf"
+          volumeMounts:
+            - name: osrm-data
+              mountPath: /data
+      restartPolicy: Never
+      volumes:
+        - name: osrm-data
+          persistentVolumeClaim:
+            claimName: osrm-data-pvc

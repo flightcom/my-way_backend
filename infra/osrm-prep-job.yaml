@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: osrm-prep
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsUser: 0
+      nodeSelector:
+        cloud.google.com/gke-nodepool: osrm-prep-pool
+      containers:
+        - name: osrm-prep
+          image: osrm/osrm-backend:latest
+          command: ["sh", "-c"]
+          args:
+            - >
+              echo "Checking profile..." &&
+              ls -l /data/profiles &&
+              osrm-extract -p /data/profiles/running.lua /data/region.osm.pbf &&
+              osrm-partition /data/region.osrm &&
+              osrm-customize /data/region.osrm;
+          volumeMounts:
+            - name: osrm-data
+              mountPath: /data
+            - name: osrm-profile
+              mountPath: /data/profiles
+          resources:
+            requests:
+              memory: "12Gi"
+              cpu: "4000m"
+            limits:
+              memory: "16Gi"
+              cpu: "8000m"
+      restartPolicy: Never
+      volumes:
+        - name: osrm-data
+          persistentVolumeClaim:
+            claimName: osrm-data-pvc
+        - name: osrm-profile
+          configMap:
+            name: osrm-profile

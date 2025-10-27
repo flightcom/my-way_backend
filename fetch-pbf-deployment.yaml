@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    kompose.cmd: kompose convert -f docker-compose.yml
+    kompose.version: 1.37.0 (HEAD)
+  labels:
+    io.kompose.service: fetch-pbf
+  name: fetch-pbf
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      io.kompose.service: fetch-pbf
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        kompose.cmd: kompose convert -f docker-compose.yml
+        kompose.version: 1.37.0 (HEAD)
+      labels:
+        io.kompose.service: fetch-pbf
+    spec:
+      containers:
+        - args:
+            - sh
+            - -c
+            - |2-
+               mkdir -p /data; mkdir -p /data/profiles; if [ -f /data/france.osm.pbf ]; then
+                echo 'PBF already present at /data/france.osm.pbf, skipping download';
+              else
+                echo 'No /data/france.osm.pbf present'
+                if [ -z "https://download.geofabrik.de/europe/france/pays-de-la-loire-latest.osm.pbf" ]; then echo 'PBF_URL not set'; exit 1; fi;
+                echo 'Downloading PBF from https://download.geofabrik.de/europe/france/pays-de-la-loire-latest.osm.pbf';
+                curl -L https://download.geofabrik.de/europe/france/pays-de-la-loire-latest.osm.pbf -o /data/france.osm.pbf;
+              fi; if [ -f /data/profiles/running.lua ]; then
+                echo 'Profile already present at /data/profiles/running.lua, skipping download';
+              else
+                echo 'Downloading OSRM run.lua profile';
+                curl -L https://raw.githubusercontent.com/Project-OSRM/osrm-backend/master/profiles/run.lua -o /data/profiles/running.lua;
+              fi
+          env:
+            - name: PBF_URL
+              value: https://download.geofabrik.de/europe/france/pays-de-la-loire-latest.osm.pbf
+          image: curlimages/curl:latest
+          name: osrm-fetch-pbf
+          volumeMounts:
+            - mountPath: /data
+              name: fetch-pbf-cm0
+      restartPolicy: Always
+      volumes:
+        - configMap:
+            name: fetch-pbf-cm0
+          name: fetch-pbf-cm0

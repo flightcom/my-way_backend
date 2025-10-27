@@ -1,0 +1,117 @@
+name: my_way_backend
+
+services:
+  # Fetch the OSM PBF using a dedicated image that has curl available
+  fetch-pbf:
+    image: curlimages/curl:latest
+    platform: linux/amd64
+    container_name: osrm-fetch-pbf
+    user: root
+    command: >-
+      sh -c "
+      mkdir -p /data;
+      mkdir -p /data/profiles;
+      if [ -f /data/france.osm.pbf ]; then
+        echo 'PBF already present at /data/france.osm.pbf, skipping download';
+      else
+        echo 'No /data/france.osm.pbf present'
+        if [ -z \"${PBF_URL}\" ]; then echo 'PBF_URL not set'; exit 1; fi;
+        echo 'Downloading PBF from ${PBF_URL}';
+        curl -L ${PBF_URL} -o /data/france.osm.pbf;
+      fi;
+      if [ -f /data/profiles/running.lua ]; then
+        echo 'Profile already present at /data/profiles/running.lua, skipping download';
+      else
+        echo 'Downloading OSRM run.lua profile';
+        curl -L https://raw.githubusercontent.com/Project-OSRM/osrm-backend/master/profiles/run.lua -o /data/profiles/running.lua;
+      fi"
+    volumes:
+      - ./osrm-data:/data
+    environment:
+      - PBF_URL=${PBF_URL}
+
+  # One-off service to prepare the OSRM data (download PBF, extract, partition, customize)
+  osrm-prep:
+    image: osrm/osrm-backend:latest
+    platform: linux/amd64
+    container_name: osrm-prep
+    command: >-
+      sh -c "set -eu;
+      mkdir -p /data
+      && echo '🔍 Searching for PBF files in /data...'
+      && PBF_FILES=$$(find /data -maxdepth 1 -name '*.osm.pbf' -type f)
+      && if [ -z \"$$PBF_FILES\" ]; then echo '❌ ERROR: No .osm.pbf files found in /data'; exit 1; fi
+      && echo \"📦 Found $$(echo \"$$PBF_FILES\" | wc -l) PBF file(s) to process\"
+      && for pbf in $$PBF_FILES; do
+           BASENAME=$$(basename \"$$pbf\" .osm.pbf);
+           echo \"\";
+           echo \"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\";
+           echo \"🗺️  Processing: $$BASENAME\";
+           echo \"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\";
+           if [ -f \"/data/$${BASENAME}.osrm\" ]; then
+             echo \"⏭️  Skipping $$BASENAME (already processed)\";
+           else
+             echo \"⚙️  Step 1/3: osrm-extract\";
+             osrm-extract -p /data/profiles/running.lua \"$$pbf\";
+             echo \"⚙️  Step 2/3: osrm-partition\";
+             osrm-partition \"/data/$${BASENAME}.osrm\";
+             echo \"⚙️  Step 3/3: osrm-customize\";
+             osrm-customize \"/data/$${BASENAME}.osrm\";
+             echo \"✅ $$BASENAME processed successfully\";
+           fi;
+         done;
+      echo \"\";
+      echo \"🎉 All PBF files processed successfully!\""
+    volumes:
+      - ./osrm-data:/data
+    environment:
+      - PBF_URL=${PBF_URL}
+    depends_on:
+      fetch-pbf:
+        condition: service_completed_successfully
+    # Resource limits (docker compose v2 syntax)
+    mem_limit: 16g
+    memswap_limit: 32g
+    cpus: 8
+    shm_size: 2g
+    # Prevent Docker from killing the container during long processing
+    stop_grace_period: 4h
+
+  # Long-running OSRM HTTP server
+  osrm:
+    image: osrm/osrm-backend:latest
+    platform: linux/amd64
+    container_name: osrm
+    command: >-
+      sh -c "
+      if [ -n \"${OSRM_REGION}\" ] && [ -f \"/data/${OSRM_REGION}.osrm\" ]; then
+        echo \"🗺️  Starting OSRM server with region: ${OSRM_REGION}\";
+        osrm-routed --algorithm mld /data/${OSRM_REGION}.osrm;
+      else
+        FIRST_OSRM=$$(find /data -maxdepth 1 -name '*.osrm' -type f | head -n 1);
+        if [ -z \"$$FIRST_OSRM\" ]; then
+          echo '❌ ERROR: No .osrm files found in /data';
+          exit 1;
+        fi;
+        echo \"🗺️  Starting OSRM server with: $$FIRST_OSRM\";
+        osrm-routed --algorithm mld \"$$FIRST_OSRM\";
+      fi"
+    ports:
+      - "${OSRM_HTTP_PORT}:5000"
+    volumes:
+      - ./osrm-data:/data
+    environment:
+      - OSRM_REGION=${OSRM_REGION:-}
+    depends_on:
+      osrm-prep:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "(wget -qO- http://localhost:5000/nearest/v1/foot/2.3522,48.8566 || curl -sf http://localhost:5000/nearest/v1/foot/2.3522,48.8566) >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 20s

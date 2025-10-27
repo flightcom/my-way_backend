@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: osrm-routed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: osrm-routed
+  template:
+    metadata:
+      labels:
+        app: osrm-routed
+    spec:
+      containers:
+        - name: osrm-routed
+          image: osrm/osrm-backend:latest
+          command: ["osrm-routed", "--algorithm", "MLD", "/data/region.osrm"]
+          ports:
+            - containerPort: 5000
+          volumeMounts:
+            - name: osrm-data
+              mountPath: /data
+      volumes:
+        - name: osrm-data
+          persistentVolumeClaim:
+            claimName: osrm-data-pvc
